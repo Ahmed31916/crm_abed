@@ -188,7 +188,7 @@ class Product extends BaseModel implements HasMedia
 
     public function getDefaultImageUrl()
     {
-        return $this->image ?: config('app.url') . '/storage/media/product/default.svg';
+        return $this->image ?: config('app.url') . '/storage/media/product/default.png';
     }
 
     public function getAdditionalImageUrlsAttribute()

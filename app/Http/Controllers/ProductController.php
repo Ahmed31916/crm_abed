@@ -820,7 +820,15 @@ class ProductController extends Controller
                     continue;
                 }
 
-                $existingHealthProduct = $existingProduct ? HealthProduct::where('sku', $sku)->first() : null;
+                // 1) في بداية اللوب: تجاهل الصفوف الفارغة تماماً
+                if (empty(array_filter($row, fn($v) => $v !== null && trim((string) $v) !== ''))) {
+                    continue;
+                }
+
+                // 2) بعد إيجاد $existingProduct: ابحث بـ product_id بدلاً من sku
+                $existingHealthProduct = $existingProduct
+                    ? HealthProduct::where('product_id', $existingProduct->id)->first()
+                    : null;
 
                 if ($existingProduct) {
                     // ===== UPDATE =====
@@ -846,6 +854,7 @@ class ProductController extends Controller
                         $importedCount++;
                     } else {
                         $skippedCount++;
+                        $errorMessages[] = "Row {$displayRow}: SKU {$sku} not found in DB (and no product name to create) — skipped.";
                     }
                 }
             } catch (\Exception $e) {
