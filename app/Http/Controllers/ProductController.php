@@ -58,10 +58,6 @@ class ProductController extends Controller
         if ($request->filled('status') && $request->status !== 'all') {
             $query->where('status', $request->status);
         }
-        $status = $request->input('status', 'active');
-        if ($status !== 'all') {
-            $query->where('status', $status);
-        }
         if ($request->filled('stock_status') && $request->stock_status !== 'all') {
             $query->where('stock_status', $request->stock_status);
         }
@@ -814,6 +810,8 @@ class ProductController extends Controller
                 $existingHealthProduct = null;
 
                 if (!$existingProduct) {
+                    // ⚡ FIX: البحث في health_products بالـ sku أولاً
+                    // (الحالة الشائعة: sku موجود في health_products لكن ليس في products)
                     $existingHealthProduct = HealthProduct::where('sku', $sku)->first();
                     if ($existingHealthProduct) {
                         $existingProduct = Product::find($existingHealthProduct->product_id);
@@ -831,16 +829,6 @@ class ProductController extends Controller
                     Log::warning("Excel Import [SuperAdmin]: Skipped company product", ['sku' => $sku, 'owner' => $existingProduct->created_by]);
                     continue;
                 }
-
-                // 1) في بداية اللوب: تجاهل الصفوف الفارغة تماماً
-                if (empty(array_filter($row, fn($v) => $v !== null && trim((string) $v) !== ''))) {
-                    continue;
-                }
-
-                // 2) بعد إيجاد $existingProduct: ابحث بـ product_id بدلاً من sku
-                $existingHealthProduct = $existingProduct
-                    ? HealthProduct::where('product_id', $existingProduct->id)->first()
-                    : null;
 
                 if ($existingProduct) {
                     // ===== UPDATE =====
@@ -866,7 +854,6 @@ class ProductController extends Controller
                         $importedCount++;
                     } else {
                         $skippedCount++;
-                        $errorMessages[] = "Row {$displayRow}: SKU {$sku} not found in DB (and no product name to create) — skipped.";
                     }
                 }
             } catch (\Exception $e) {
@@ -916,7 +903,19 @@ class ProductController extends Controller
                 }
 
                 $existingProduct = Product::where('sku', $sku)->first();
-                $existingHealthProduct = $existingProduct ? HealthProduct::where('sku', $sku)->first() : null;
+                $existingHealthProduct = null;
+
+                if (!$existingProduct) {
+                    // ⚡ FIX: البحث في health_products بالـ sku أولاً
+                    $existingHealthProduct = HealthProduct::where('sku', $sku)->first();
+                    if ($existingHealthProduct) {
+                        $existingProduct = Product::find($existingHealthProduct->product_id);
+                    }
+                }
+
+                if ($existingProduct && !$existingHealthProduct) {
+                    $existingHealthProduct = HealthProduct::where('product_id', $existingProduct->id)->first();
+                }
 
                 // ⚡ منتج شركة أخرى → ممنوع
                 if ($existingProduct
@@ -1193,6 +1192,15 @@ class ProductController extends Controller
 
         // ===== SKIP لو مفيش تغيير =====
         if (empty($productChanges) && empty($healthChanges) && !$indicationsChanged && !$tagsChanged) {
+            // ⚡ DEBUG: تسجيل سبب الـ skip لمعرفة أي حقل لم يُكتشف تغيّره
+            Log::info("Excel Import: Skipped (no changes detected)", [
+                'sku'            => $product->sku,
+                'product_id'     => $product->id,
+                'health_product_found' => $healthProduct ? true : false,
+                'excel_product_image_url' => $item['product image url'] ?? null,
+                'db_product_image_url'    => $healthProduct?->product_image_url ?? null,
+                'excel_full_item_keys'    => array_keys($item),
+            ]);
             return 'skipped';
         }
 
