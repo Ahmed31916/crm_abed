@@ -811,6 +811,18 @@ class ProductController extends Controller
                 }
 
                 $existingProduct = Product::where('sku', $sku)->first();
+                $existingHealthProduct = null;
+
+                if (!$existingProduct) {
+                    $existingHealthProduct = HealthProduct::where('sku', $sku)->first();
+                    if ($existingHealthProduct) {
+                        $existingProduct = Product::find($existingHealthProduct->product_id);
+                    }
+                }
+
+                if ($existingProduct && !$existingHealthProduct) {
+                    $existingHealthProduct = HealthProduct::where('product_id', $existingProduct->id)->first();
+                }
 
                 // ⚡ منتج شركة → لا يعدّله السوبر ادمن
                 if ($existingProduct && (int) $existingProduct->created_by !== (int) $superAdminId) {
