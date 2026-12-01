@@ -15,8 +15,6 @@ import { useTranslation } from 'react-i18next';
 import { Pagination } from '@/components/ui/pagination';
 import { SearchAndFilterBar } from '@/components/ui/search-and-filter-bar';
 
-// import { ProductBarcode } from '@/components/Barcode';
-
 export default function Products() {
     const { t } = useTranslation();
     const { auth, products, categories, brands, taxes, tags, users, companies, superAdminCompanyId, samplePath, filters: pageFilters = {} } = usePage().props as any;
@@ -24,7 +22,6 @@ export default function Products() {
     const isCompany = auth?.user?.type === 'company';
     const isSuperAdmin = auth?.user?.type === 'superadmin';
 
-    // ⚡ Helper: هل المنتج من إنشاء السوبر ادمن؟ (يُستخدم لإخفاء زر Toggle Status للشركات)
     const isProductSuperAdmin = (product: any) =>
         Number(product?.created_by) === Number(superAdminCompanyId);
 
@@ -32,9 +29,9 @@ export default function Products() {
     const [searchTerm, setSearchTerm] = useState(pageFilters.search || '');
     const [selectedCategory, setSelectedCategory] = useState(pageFilters.category || 'all');
     const [selectedBrand, setSelectedBrand] = useState(pageFilters.brand || 'all');
+    // ⚡ FIX: القيمة الافتراضية لفلتر الـ status هي 'active'
     const [selectedStatus, setSelectedStatus] = useState(pageFilters.status || 'active');
     const [selectedAssignee, setSelectedAssignee] = useState(pageFilters.assigned_to || 'all');
-    // ⚡ NEW: Tags filter — يظهر للسوبر ادمن وللشركة
     const [selectedTag, setSelectedTag] = useState(pageFilters.tag || 'all');
     const [showFilters, setShowFilters] = useState(false);
     const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -43,24 +40,12 @@ export default function Products() {
     const [currentItem, setCurrentItem] = useState<any>(null);
     const [formMode, setFormMode] = useState<'create' | 'edit' | 'view'>('create');
 
-    // ═══════════════════════════════════════════════════════════════
-    // NEW: Ownership & Company filters (Super Admin only)
-    // ═══════════════════════════════════════════════════════════════
-    // ownership: 'all' | 'super_admin' | 'company'
-    //   - 'super_admin': products created by super admin only
-    //   - 'company': products created by any company (not super admin)
-    //   - 'all': no filter
-    //
-    // companyFilter: 'all' | <company_id>
-    //   - Only shown when ownership !== 'super_admin'
-    //   - Further narrows down to a specific company's products
-    // ═══════════════════════════════════════════════════════════════
     const [selectedOwnership, setSelectedOwnership] = useState(pageFilters.ownership || 'all');
     const [selectedCompanyFilter, setSelectedCompanyFilter] = useState(pageFilters.company_id || 'all');
 
     const [activeView, setActiveView] = useState<'list' | 'grid'>(pageFilters.view || 'list');
 
-    // Check if any filters are active
+    // ⚡ FIX: 'active' هو الافتراضي، فلا نعتبره فلتر نشط
     const hasActiveFilters = () => {
         return searchTerm !== ''
             || selectedCategory !== 'all'
@@ -72,7 +57,6 @@ export default function Products() {
             || (isSuperAdmin && selectedCompanyFilter !== 'all');
     };
 
-    // Count active filters
     const activeFilterCount = () => {
         return (selectedCategory !== 'all' ? 1 : 0)
             + (selectedBrand !== 'all' ? 1 : 0)
@@ -83,20 +67,15 @@ export default function Products() {
             + (isSuperAdmin && selectedOwnership !== 'super_admin' && selectedCompanyFilter !== 'all' ? 1 : 0);
     };
 
-    // ═══════════════════════════════════════════════════════════════
-    // Helper: بناء object الفلاتر المشتركة لكل طلبات router.get
-    // ═══════════════════════════════════════════════════════════════
+    // ⚡ FIX: إرسال قيمة الـ status دائماً (حتى لو 'all') لكي يصل للـ backend
     const buildFilterParams = (extra: Record<string, any> = {}) => ({
         search: searchTerm || undefined,
         category: selectedCategory !== 'all' ? selectedCategory : undefined,
         brand: selectedBrand !== 'all' ? selectedBrand : undefined,
         status: selectedStatus,
         assigned_to: selectedAssignee !== 'all' ? selectedAssignee : undefined,
-        // ⚡ NEW: tag filter
         tag: selectedTag !== 'all' ? selectedTag : undefined,
-        // فلتر الملكية (فقط للسوبر ادمن)
         ownership: isSuperAdmin && selectedOwnership !== 'all' ? selectedOwnership : undefined,
-        // فلتر الشركة (فقط للسوبر ادمن + لما لا يكون ownership = super_admin)
         company_id: isSuperAdmin && selectedOwnership !== 'super_admin' && selectedCompanyFilter !== 'all'
             ? selectedCompanyFilter
             : undefined,
@@ -131,7 +110,6 @@ export default function Products() {
 
     const handleAction = (action: string, item: any) => {
         setCurrentItem(item);
-
         switch (action) {
             case 'view':
                 router.visit(route('products.show', item.id));
@@ -148,55 +126,35 @@ export default function Products() {
         }
     };
 
-    const handleAddNew = () => {
-        setCurrentItem(null);
-        setFormMode('create');
-        setIsFormModalOpen(true);
-    };
-
     const handleFormSubmit = (formData: any) => {
         if (formMode === 'create') {
             toast.loading(t('Creating product...'));
-
             router.post(route('products.store'), formData, {
                 onSuccess: (page) => {
                     setIsFormModalOpen(false);
                     toast.dismiss();
-                    if (page.props.flash.success) {
-                        toast.success(t(page.props.flash.success));
-                    } else if (page.props.flash.error) {
-                        toast.error(t(page.props.flash.error));
-                    }
+                    if (page.props.flash.success) toast.success(t(page.props.flash.success));
+                    else if (page.props.flash.error) toast.error(t(page.props.flash.error));
                 },
                 onError: (errors) => {
                     toast.dismiss();
-                    if (typeof errors === 'string') {
-                        toast.error(errors);
-                    } else {
-                        toast.error(t('Failed to create: {{errors}}', { errors: Object.values(errors).join(', ') }));
-                    }
+                    if (typeof errors === 'string') toast.error(errors);
+                    else toast.error(t('Failed to create: {{errors}}', { errors: Object.values(errors).join(', ') }));
                 }
             });
         } else if (formMode === 'edit') {
             toast.loading(t('Updating product...'));
-
             router.put(route('products.update', currentItem.id), formData, {
                 onSuccess: (page) => {
                     setIsFormModalOpen(false);
                     toast.dismiss();
-                    if (page.props.flash.success) {
-                        toast.success(t(page.props.flash.success));
-                    } else if (page.props.flash.error) {
-                        toast.error(t(page.props.flash.error));
-                    }
+                    if (page.props.flash.success) toast.success(t(page.props.flash.success));
+                    else if (page.props.flash.error) toast.error(t(page.props.flash.error));
                 },
                 onError: (errors) => {
                     toast.dismiss();
-                    if (typeof errors === 'string') {
-                        toast.error(errors);
-                    } else {
-                        toast.error(t('Failed to update: {{errors}}', { errors: Object.values(errors).join(', ') }));
-                    }
+                    if (typeof errors === 'string') toast.error(errors);
+                    else toast.error(t('Failed to update: {{errors}}', { errors: Object.values(errors).join(', ') }));
                 }
             });
         }
@@ -204,24 +162,17 @@ export default function Products() {
 
     const handleDeleteConfirm = () => {
         toast.loading(t('Deleting product...'));
-
         router.delete(route('products.destroy', currentItem.id), {
             onSuccess: (page) => {
                 setIsDeleteModalOpen(false);
                 toast.dismiss();
-                if (page.props.flash.success) {
-                    toast.success(t(page.props.flash.success));
-                } else if (page.props.flash.error) {
-                    toast.error(t(page.props.flash.error));
-                }
+                if (page.props.flash.success) toast.success(t(page.props.flash.success));
+                else if (page.props.flash.error) toast.error(t(page.props.flash.error));
             },
             onError: (errors) => {
                 toast.dismiss();
-                if (typeof errors === 'string') {
-                    toast.error(errors);
-                } else {
-                    toast.error(t('Failed to delete: {{errors}}', { errors: Object.values(errors).join(', ') }));
-                }
+                if (typeof errors === 'string') toast.error(errors);
+                else toast.error(t('Failed to delete: {{errors}}', { errors: Object.values(errors).join(', ') }));
             }
         });
     };
@@ -229,23 +180,16 @@ export default function Products() {
     const handleToggleStatus = (product: any) => {
         const newStatus = product.status === 'active' ? 'inactive' : 'active';
         toast.loading(t('{{action}} product...', { action: newStatus === 'active' ? t('Activating') : t('Deactivating') }));
-
         router.put(route('products.toggle-status', product.id), {}, {
             onSuccess: (page) => {
                 toast.dismiss();
-                if (page.props.flash.success) {
-                    toast.success(t(page.props.flash.success));
-                } else if (page.props.flash.error) {
-                    toast.error(t(page.props.flash.error));
-                }
+                if (page.props.flash.success) toast.success(t(page.props.flash.success));
+                else if (page.props.flash.error) toast.error(t(page.props.flash.error));
             },
             onError: (errors) => {
                 toast.dismiss();
-                if (typeof errors === 'string') {
-                    toast.error(errors);
-                } else {
-                    toast.error(t('Failed to update: {{errors}}', { errors: Object.values(errors).join(', ') }));
-                }
+                if (typeof errors === 'string') toast.error(errors);
+                else toast.error(t('Failed to update: {{errors}}', { errors: Object.values(errors).join(', ') }));
             }
         });
     };
@@ -254,6 +198,7 @@ export default function Products() {
         setSearchTerm('');
         setSelectedCategory('all');
         setSelectedBrand('all');
+        // ⚡ FIX: إعادة التعيين إلى 'active' (الافتراضي)
         setSelectedStatus('active');
         setSelectedAssignee('all');
         setSelectedTag('all');
@@ -267,31 +212,49 @@ export default function Products() {
         }, { preserveState: true, preserveScroll: true });
     };
 
-    // ═══════════════════════════════════════════════════════════════
-    // Handler خاص بفلتر الملكية: عند اختيار "super_admin" نصفر فلتر الشركة
-    // ═══════════════════════════════════════════════════════════════
     const handleOwnershipChange = (value: string) => {
         setSelectedOwnership(value);
-        // لو اختار منتجات السوبر ادمن، نصفر فلتر الشركة لأنه ما بيفرش
         if (value === 'super_admin') {
             setSelectedCompanyFilter('all');
         }
     };
 
-    // Define page actions
+    /**
+     * ⚡ FIX: تصدير Excel بنفس فلاتر الجدول الحالية
+     * يرسل كل الفلاتر المطبّقة (بدون page/per_page) إلى الـ backend،
+     * فيصدّر كل النتائج المطابقة للفلاتر وليس الصفحة الحالية فقط.
+     * (الـ backend يعيد استخدام نفس شروط الاستعلام — buildProductsQuery)
+     */
+    const handleExportExcel = () => {
+        const params = new URLSearchParams();
+
+        // نفس فلاتر الجدول الحالية
+        const filters = buildFilterParams();
+        Object.entries(filters).forEach(([key, value]) => {
+            if (value !== undefined && value !== null && value !== '') {
+                params.append(key, String(value));
+            }
+        });
+
+        // نفس ترتيب الجدول الحالي
+        if (pageFilters.sort_field) params.append('sort_field', String(pageFilters.sort_field));
+        if (pageFilters.sort_direction) params.append('sort_direction', String(pageFilters.sort_direction));
+
+        const qs = params.toString();
+        window.location.href = route('product.export') + (qs ? `?${qs}` : '');
+    };
+
     const pageActions = [];
 
-    // Add export button
     if (hasPermission(permissions, 'export-products')) {
         pageActions.push({
             label: t('Export'),
             icon: <FileDown className="h-4 w-4 mr-2" />,
             variant: 'outline',
-            onClick: () => (CrudFormModal as any).handleExport?.()
+            onClick: handleExportExcel
         });
     }
 
-    // Add Import from Excel button — SUPER ADMIN + COMPANY
     if (isSuperAdmin || isCompany) {
         pageActions.push({
             label: t('Import from Excel'),
@@ -301,8 +264,6 @@ export default function Products() {
         });
     }
 
-    // Add Compare button - COMPANY USERS ONLY
-    // يقارن بيانات الشركة مع بيانات السوبر ادمن الأصلية
     if (isCompany) {
         pageActions.push({
             label: t('Compare My Data'),
@@ -312,7 +273,6 @@ export default function Products() {
         });
     }
 
-    // Add the "Add Product" button if user has permission
     if (hasPermission(permissions, 'create-products')) {
         pageActions.push({
             label: t('Add Product'),
@@ -327,7 +287,6 @@ export default function Products() {
         { title: t('Products') }
     ];
 
-    // Define table columns
     const columns = [
         {
             key: 'name',
@@ -336,8 +295,6 @@ export default function Products() {
             render: (value: any, row: any) => {
                 const mainImage = row.media?.find((m: any) => m.collection_name === 'main');
                 const imageUrl = mainImage?.original_url || row.display_image_url || row.main_image_url || row.image;
-
-                // تحديد نوع المنتج للسوبر ادمن (سوبر ادمن vs شركة)
                 const superAdminId = auth?.user?.id;
                 const isSuperAdminProduct = row.created_by === superAdminId;
 
@@ -364,9 +321,6 @@ export default function Products() {
                         <div>
                             <div className="flex items-center gap-2">
                                 <span className="font-semibold text-gray-900 dark:text-white">{row.name}</span>
-                                {/* ═══════════════════════════════════════════════════════════
-                                    Badge يُظهر نوع المنتج للسوبر ادمن فقط
-                                    ═══════════════════════════════════════════════════════════ */}
                                 {isSuperAdmin && (
                                     isSuperAdminProduct ? (
                                         <span className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-600/20">
@@ -380,9 +334,6 @@ export default function Products() {
                                 )}
                             </div>
                             <div className="text-sm text-gray-500 dark:text-gray-400">SKU: {row.sku}</div>
-                            {/* ═══════════════════════════════════════════════════════════
-                                اسم الشركة المنشئة للمنتج (للسوبر ادمن فقط)
-                                ═══════════════════════════════════════════════════════════ */}
                             {isSuperAdmin && row.creator && (
                                 <div className="text-xs text-gray-400 dark:text-gray-500">
                                     {t('by')}: {row.creator.name}
@@ -429,23 +380,17 @@ export default function Products() {
         {
             key: 'status',
             label: t('Status'),
-            render: (value: string) => {
-                return (
-                    <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ${value === 'active'
-                        ? 'bg-green-50 text-green-700 ring-1 ring-inset ring-green-600/20'
-                        : 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20'
-                        }`}>
-                        {value === 'active' ? t('Active') : t('Inactive')}
-                    </span>
-                );
-            }
+            render: (value: string) => (
+                <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ${value === 'active'
+                    ? 'bg-green-50 text-green-700 ring-1 ring-inset ring-green-600/20'
+                    : 'bg-red-50 text-red-700 ring-1 ring-inset ring-red-600/20'
+                    }`}>
+                    {value === 'active' ? t('Active') : t('Inactive')}
+                </span>
+            )
         }
     ];
 
-    // Define table actions
-    // ⚡ FIX: Toggle Status مختفي لمنتجات السوبر ادمن عند صاحب الشركة
-    //        - shouldShow: دالة تحدد إظهار الأكشن حسب المنتج الحالي
-    //          (لو CrudTable لا يدعمها، يُنصح بإضافة دعم لها في المكوّن)
     const actions = [
         {
             label: t('Toggle Status'),
@@ -455,20 +400,8 @@ export default function Products() {
             requiredPermission: 'toggle-status-products',
             shouldShow: (item: any) => !(isCompany && isProductSuperAdmin(item)),
         },
-        {
-            label: t('View'),
-            icon: 'Eye',
-            action: 'view',
-            className: 'text-blue-500',
-            requiredPermission: 'view-products'
-        },
-        {
-            label: t('Edit'),
-            icon: 'Edit',
-            action: 'edit',
-            className: 'text-amber-500',
-            requiredPermission: 'edit-products'
-        },
+        { label: t('View'), icon: 'Eye', action: 'view', className: 'text-blue-500', requiredPermission: 'view-products' },
+        { label: t('Edit'), icon: 'Edit', action: 'edit', className: 'text-amber-500', requiredPermission: 'edit-products' },
         // {
         //     label: t('Delete'),
         //     icon: 'Trash2',
@@ -478,21 +411,14 @@ export default function Products() {
         // }
     ];
 
-    // Prepare filter options
     const categoryOptions = [
         { value: 'all', label: t('All Categories') },
-        ...(categories || []).map((category: any) => ({
-            value: category.id.toString(),
-            label: category.name
-        }))
+        ...(categories || []).map((category: any) => ({ value: category.id.toString(), label: category.name }))
     ];
 
     const brandOptions = [
         { value: 'all', label: t('All Brands') },
-        ...(brands || []).map((brand: any) => ({
-            value: brand.id.toString(),
-            label: brand.name
-        }))
+        ...(brands || []).map((brand: any) => ({ value: brand.id.toString(), label: brand.name }))
     ];
 
     const statusOptions = [
@@ -501,9 +427,6 @@ export default function Products() {
         { value: 'inactive', label: t('Inactive') }
     ];
 
-    // ═══════════════════════════════════════════════════════════════
-    // NEW: Ownership & Company filter options (Super Admin only)
-    // ═══════════════════════════════════════════════════════════════
     const ownershipOptions = [
         { value: 'all', label: t('All Products') },
         { value: 'super_admin', label: t('Super Admin Products') },
@@ -512,10 +435,7 @@ export default function Products() {
 
     const companyFilterOptions = [
         { value: 'all', label: t('All Companies') },
-        ...(companies || []).map((company: any) => ({
-            value: company.id.toString(),
-            label: company.name
-        }))
+        ...(companies || []).map((company: any) => ({ value: company.id.toString(), label: company.name }))
     ];
 
     return (
@@ -526,79 +446,27 @@ export default function Products() {
             breadcrumbs={breadcrumbs}
             noPadding
         >
-            {/* Search and filters section */}
             <div className="bg-white dark:bg-gray-900 rounded-lg shadow mb-4 p-4">
                 <SearchAndFilterBar
                     searchTerm={searchTerm}
                     onSearchChange={setSearchTerm}
                     onSearch={handleSearch}
                     filters={[
-                        // ═══════════════════════════════════════════════════════════
-                        // NEW: Ownership filter — Super Admin only
-                        // ═══════════════════════════════════════════════════════════
                         ...(isSuperAdmin ? [{
-                            name: 'ownership',
-                            label: t('Ownership'),
-                            type: 'select',
-                            value: selectedOwnership,
-                            onChange: handleOwnershipChange,
-                            options: ownershipOptions
+                            name: 'ownership', label: t('Ownership'), type: 'select',
+                            value: selectedOwnership, onChange: handleOwnershipChange, options: ownershipOptions
                         }] : []),
-                        // ═══════════════════════════════════════════════════════════
-                        // NEW: Company filter — Super Admin only
-                        // يظهر فقط لما ownership != 'super_admin'
-                        // ═══════════════════════════════════════════════════════════
                         ...(isSuperAdmin && selectedOwnership !== 'super_admin' ? [{
-                            name: 'company_id',
-                            label: t('Company'),
-                            type: 'select',
-                            value: selectedCompanyFilter,
-                            onChange: setSelectedCompanyFilter,
-                            options: companyFilterOptions
+                            name: 'company_id', label: t('Company'), type: 'select',
+                            value: selectedCompanyFilter, onChange: setSelectedCompanyFilter, options: companyFilterOptions
                         }] : []),
-                        // ═══════════════════════════════════════════════════════════
-                        // Existing filters
-                        // ═══════════════════════════════════════════════════════════
+                        { name: 'category', label: t('Category'), type: 'select', value: selectedCategory, onChange: setSelectedCategory, options: categoryOptions },
+                        { name: 'brand', label: t('Brand'), type: 'select', value: selectedBrand, onChange: setSelectedBrand, options: brandOptions },
                         {
-                            name: 'category',
-                            label: t('Category'),
-                            type: 'select',
-                            value: selectedCategory,
-                            onChange: setSelectedCategory,
-                            options: categoryOptions
+                            name: 'tag', label: t('Tag'), type: 'select', value: selectedTag, onChange: setSelectedTag,
+                            options: [{ value: 'all', label: t('All Tags') }, ...((tags || []).map((tag: any) => ({ value: tag.id.toString(), label: tag.name })))]
                         },
-                        {
-                            name: 'brand',
-                            label: t('Brand'),
-                            type: 'select',
-                            value: selectedBrand,
-                            onChange: setSelectedBrand,
-                            options: brandOptions
-                        },
-                        // ⚡ NEW: Tags filter — يظهر للسوبر ادمن وللشركة
-                        {
-                            name: 'tag',
-                            label: t('Tag'),
-                            type: 'select',
-                            value: selectedTag,
-                            onChange: setSelectedTag,
-                            options: [
-                                { value: 'all', label: t('All Tags') },
-                                ...((tags || []).map((tag: any) => ({
-                                    value: tag.id.toString(),
-                                    label: tag.name
-                                })))
-                            ]
-                        },
-                        {
-                            name: 'status',
-                            label: t('Status'),
-                            type: 'select',
-                            value: selectedStatus,
-                            onChange: setSelectedStatus,
-                            options: statusOptions
-                        },
-                        // ⚡ REMOVED: assigned_to filter (العمود لم يعد موجوداً)
+                        { name: 'status', label: t('Status'), type: 'select', value: selectedStatus, onChange: setSelectedStatus, options: statusOptions },
                     ]}
                     showFilters={showFilters}
                     setShowFilters={setShowFilters}
@@ -609,10 +477,7 @@ export default function Products() {
                     currentPerPage={pageFilters.per_page?.toString() || "10"}
                     onPerPageChange={(value) => {
                         router.get(route('products.index'), {
-                            view: activeView,
-                            page: 1,
-                            per_page: parseInt(value),
-                            ...buildFilterParams(),
+                            view: activeView, page: 1, per_page: parseInt(value), ...buildFilterParams(),
                         }, { preserveState: true, preserveScroll: true });
                     }}
                     showViewToggle={true}
@@ -620,9 +485,7 @@ export default function Products() {
                     onViewChange={(view) => {
                         setActiveView(view);
                         router.get(route('products.index'), {
-                            view,
-                            page: pageFilters.page || 1,
-                            ...buildFilterParams(),
+                            view, page: pageFilters.page || 1, ...buildFilterParams(),
                             sort_field: pageFilters.sort_field || undefined,
                             sort_direction: pageFilters.sort_direction || undefined,
                             ...(parseInt(pageFilters.per_page) !== 10 && pageFilters.per_page && { per_page: pageFilters.per_page })
@@ -631,7 +494,6 @@ export default function Products() {
                 />
             </div>
 
-            {/* Content section */}
             {activeView === 'list' ? (
                 <div className="bg-white dark:bg-gray-900 rounded-lg shadow overflow-hidden">
                     <CrudTable
@@ -645,14 +507,10 @@ export default function Products() {
                         onSort={handleSort}
                         permissions={permissions}
                         entityPermissions={{
-                            view: 'view-products',
-                            create: 'create-products',
-                            edit: 'edit-products',
-                            delete: 'delete-products'
+                            view: 'view-products', create: 'create-products',
+                            edit: 'edit-products', delete: 'delete-products'
                         }}
                     />
-
-                    {/* Pagination section */}
                     <Pagination
                         from={products?.from || 0}
                         to={products?.to || 0}
@@ -664,16 +522,13 @@ export default function Products() {
                 </div>
             ) : (
                 <div>
-                    {/* Grid View */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6">
                         {products?.data?.map((product: any) => (
                             <Card key={product.id} className="group bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm hover:shadow-lg transition-all duration-300 overflow-hidden">
-                                {/* Product Image */}
                                 <div className="relative aspect-square bg-gradient-to-br from-gray-50 to-gray-100 dark:from-gray-800 dark:to-gray-700 p-4">
                                     {(() => {
                                         const mainImage = product.media?.find((m: any) => m.collection_name === 'main');
                                         const imageUrl = mainImage?.original_url || product.display_image_url || product.main_image_url || product.image;
-
                                         return (
                                             <>
                                                 <img
@@ -697,8 +552,6 @@ export default function Products() {
                                             </>
                                         );
                                     })()}
-
-                                    {/* Status Badge */}
                                     <div className="absolute top-3 left-3 flex flex-col gap-1">
                                         <span className={`inline-flex items-center rounded-md px-2 py-1 text-xs font-medium ${product.status === 'active'
                                                 ? 'bg-green-50 text-green-700 ring-1 ring-inset ring-green-600/20'
@@ -706,9 +559,6 @@ export default function Products() {
                                             }`}>
                                             {product.status === 'active' ? t('Active') : t('Inactive')}
                                         </span>
-                                        {/* ═══════════════════════════════════════════════════════════
-                                            Badge نوع المنتج (للسوبر ادمن فقط) في الـ Grid View
-                                            ═══════════════════════════════════════════════════════════ */}
                                         {isSuperAdmin && (
                                             (() => {
                                                 const superAdminId = auth?.user?.id;
@@ -725,8 +575,6 @@ export default function Products() {
                                             })()
                                         )}
                                     </div>
-
-                                    {/* Actions dropdown */}
                                     <div className="absolute top-3 right-3 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
                                         <DropdownMenu>
                                             <DropdownMenuTrigger asChild>
@@ -747,7 +595,6 @@ export default function Products() {
                                                         <span>{t("Edit")}</span>
                                                     </DropdownMenuItem>
                                                 )}
-                                                {/* ⚡ FIX: إخفاء Toggle Status لمنتجات السوبر ادمن عند صاحب الشركة */}
                                                 {hasPermission(permissions, 'toggle-status-products') && !(isCompany && isProductSuperAdmin(product)) && (
                                                     <DropdownMenuItem onClick={() => handleToggleStatus(product)}>
                                                         <Lock className="h-4 w-4 mr-2"/>
@@ -765,22 +612,16 @@ export default function Products() {
                                         </DropdownMenu>
                                     </div>
                                 </div>
-
-                                {/* Product Info */}
                                 <div className="p-4 space-y-3">
-                                    {/* Product Name & SKU */}
                                     <div>
                                         <h3 className="font-semibold text-gray-900 dark:text-white text-sm line-clamp-2 mb-1">{product.name}</h3>
                                         <p className="text-xs text-gray-500 dark:text-gray-400 font-mono">{product.sku}</p>
-                                        {/* اسم الشركة المنشئة (للسوبر ادمن فقط) */}
                                         {isSuperAdmin && product.creator && (
                                             <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
                                                 {t('by')}: {product.creator.name}
                                             </p>
                                         )}
                                     </div>
-
-                                    {/* Price & Stock */}
                                     <div className="flex items-center justify-between">
                                         <div className="text-lg font-bold text-green-600 dark:text-green-400">
                                             {window.appSettings?.formatCurrency(parseFloat(product.price || 0)) || `$${parseFloat(product.price || 0).toFixed(2)}`}
@@ -792,8 +633,6 @@ export default function Products() {
                                             {product.stock_quantity} {t('in stock')}
                                         </div>
                                     </div>
-
-                                    {/* Category & Brand Tags */}
                                     <div className="flex flex-wrap gap-1">
                                         {product.category && (
                                             <span className="inline-flex items-center rounded-md px-2 py-1 text-xs font-medium bg-blue-50 text-blue-700 ring-1 ring-inset ring-blue-600/20">
@@ -806,8 +645,6 @@ export default function Products() {
                                             </span>
                                         )}
                                     </div>
-
-                                    {/* Action Button */}
                                     {hasPermission(permissions, 'view-products') && (
                                         <Button
                                             variant="outline"
@@ -823,8 +660,6 @@ export default function Products() {
                             </Card>
                         ))}
                     </div>
-
-                    {/* Pagination for grid view */}
                     <div className="mt-6 bg-white dark:bg-gray-900 rounded-lg shadow overflow-hidden">
                         <Pagination
                             from={products?.from || 0}
@@ -838,7 +673,6 @@ export default function Products() {
                 </div>
             )}
 
-            {/* Form Modal */}
             <CrudFormModal
                 isOpen={isFormModalOpen}
                 onClose={() => setIsFormModalOpen(false)}
@@ -853,31 +687,16 @@ export default function Products() {
                         { name: 'stock_quantity', label: t('Stock Quantity'), type: 'number', required: false, min: '0', defaultValue: '0' },
                         { name: 'image', label: t('Image URL'), type: 'text' },
                         {
-                            name: 'category_id',
-                            label: t('Category'),
-                            type: 'select',
-                            options: categories ? categories.map((category: any) => ({
-                                value: category.id.toString(),
-                                label: category.name
-                            })) : []
+                            name: 'category_id', label: t('Category'), type: 'select',
+                            options: categories ? categories.map((category: any) => ({ value: category.id.toString(), label: category.name })) : []
                         },
                         {
-                            name: 'brand_id',
-                            label: t('Brand'),
-                            type: 'select',
-                            options: brands ? brands.map((brand: any) => ({
-                                value: brand.id.toString(),
-                                label: brand.name
-                            })) : []
+                            name: 'brand_id', label: t('Brand'), type: 'select',
+                            options: brands ? brands.map((brand: any) => ({ value: brand.id.toString(), label: brand.name })) : []
                         },
                         {
-                            name: 'tax_id',
-                            label: t('Tax'),
-                            type: 'select',
-                            options: taxes ? taxes.map((tax: any) => ({
-                                value: tax.id.toString(),
-                                label: `${tax.name} (${tax.rate}%)`
-                            })) : []
+                            name: 'tax_id', label: t('Tax'), type: 'select',
+                            options: taxes ? taxes.map((tax: any) => ({ value: tax.id.toString(), label: `${tax.name} (${tax.rate}%)` })) : []
                         },
                         ...(isCompany ? [{
                             name: formMode === 'view' ? 'assigned_user_name' : 'assigned_to',
@@ -891,33 +710,18 @@ export default function Products() {
                             hidden: !isCompany || (formMode === 'create' && auth?.user?.type === 'staff')
                         }] : []),
                         {
-                            name: 'status',
-                            label: t('Status'),
-                            type: 'select',
-                            options: [
-                                { value: 'active', label: t('Active') },
-                                { value: 'inactive', label: t('Inactive') }
-                            ],
+                            name: 'status', label: t('Status'), type: 'select',
+                            options: [{ value: 'active', label: t('Active') }, { value: 'inactive', label: t('Inactive') }],
                             defaultValue: 'active'
                         }
                     ],
                     modalSize: 'xl'
                 }}
-                initialData={currentItem ? {
-                    ...currentItem,
-                    assigned_user_name: currentItem.assigned_user?.name || t('Unassigned')
-                } : null}
-                title={
-                    formMode === 'create'
-                        ? t('Add Product')
-                        : formMode === 'edit'
-                            ? t('Edit Product')
-                            : t('View Product')
-                }
+                initialData={currentItem ? { ...currentItem, assigned_user_name: currentItem.assigned_user?.name || t('Unassigned') } : null}
+                title={formMode === 'create' ? t('Add Product') : formMode === 'edit' ? t('Edit Product') : t('View Product')}
                 mode={formMode}
             />
 
-            {/* Delete Modal */}
             <CrudDeleteModal
                 isOpen={isDeleteModalOpen}
                 onClose={() => setIsDeleteModalOpen(false)}
@@ -926,9 +730,6 @@ export default function Products() {
                 entityName={t('product')}
             />
 
-            {/* ═══════════════════════════════════════════════════════════════
-                Import from Excel Modal - Super Admin + Company
-            ═══════════════════════════════════════════════════════════════ */}
             {(isSuperAdmin || isCompany) && (
                 <ImportExcelModal
                     open={isImportExcelModalOpen}
@@ -957,7 +758,6 @@ export default function Products() {
                     </div>
                 </ImportExcelModal>
             )}
-
         </PageTemplate>
     );
 }

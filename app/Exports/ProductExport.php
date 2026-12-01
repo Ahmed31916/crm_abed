@@ -3,6 +3,8 @@
 namespace App\Exports;
 
 use App\Models\Product;
+use App\Models\ProductCompanyOverride;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Maatwebsite\Excel\Concerns\FromCollection;
 use Maatwebsite\Excel\Concerns\WithHeadings;
@@ -63,6 +65,13 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 class ProductExport implements FromCollection, WithHeadings, WithMapping, WithStyles, WithColumnWidths
 {
     /**
+     * ⚡ NEW: استعلام مُرشّح مسبقاً من الـ Controller.
+     * إذا وُجد → يُستخدم كما هو (نفس فلاتر الجدول + نفس الترتيب)،
+     * بدون أي شروط إضافية، فتتطابق نتائج الإكسل مع الجدول تماماً.
+     */
+    protected ?Builder $query = null;
+
+    /**
      * معرّف الشركة المُصدّرة لها.
      * - null → السوبر ادمن (يصدّر كل المنتجات)
      * - int  → شركة (يصدّر منتجات الشركة + منتجات السوبر ادمن)
@@ -74,10 +83,27 @@ class ProductExport implements FromCollection, WithHeadings, WithMapping, WithSt
      */
     protected ?int $superAdminId;
 
-    public function __construct(?int $companyId = null, ?int $superAdminId = null)
+    /**
+     * ⚡ NEW وضع الاستعلام المُرشّح (تستخدمه fileExport):
+     *        new ProductExport($filteredQuery, $companyId, $superAdminId)
+     *        → يصدّر نتيجة الاستعلام كما هي (نفس فلاتر الجدول)
+     *
+     * LEGACY الوضع القديم (أي استدعاء آخر موجود في النظام):
+     *        new ProductExport($companyId, $superAdminId)
+     *        → يبني الاستعلام داخلياً كما كان تماماً (كل المنتجات المرئية)
+     */
+    public function __construct($queryOrCompanyId = null, ?int $companyIdOrSuperAdminId = null, ?int $superAdminId = null)
     {
-        $this->companyId    = $companyId;
-        $this->superAdminId = $superAdminId;
+        if ($queryOrCompanyId instanceof Builder) {
+            // ⚡ NEW: (filteredQuery, companyId, superAdminId)
+            $this->query        = $queryOrCompanyId;
+            $this->companyId    = $companyIdOrSuperAdminId;
+            $this->superAdminId = $superAdminId;
+        } else {
+            // LEGACY: (companyId, superAdminId) — نفس السلوك القديم تماماً
+            $this->companyId    = $queryOrCompanyId;
+            $this->superAdminId = $companyIdOrSuperAdminId;
+        }
     }
 
     /**
@@ -85,28 +111,59 @@ class ProductExport implements FromCollection, WithHeadings, WithMapping, WithSt
      */
     public function collection(): Collection
     {
-        $query = Product::with([
-            'category',
-            'brand',
-            'healthProduct',
-            'tags',
-            'primaryIndications',
-            'creator',
-        ]);
+        // ⚡ NEW: استعلام مُرشّح مسبقاً من الـ Controller (نفس فلاتر الجدول)
+        if ($this->query) {
+            $products = $this->query->get();
+        } else {
+            // LEGACY: بناء الاستعلام داخلياً (كما كان)
+            $query = Product::with([
+                'category',
+                'brand',
+                'healthProduct',
+                'tags',
+                'primaryIndications',
+                'creator',
+            ]);
 
-        // لو شركة معينة: نصدّر منتجاتها + منتجات السوبر ادمن فقط
+            // لو شركة معينة: نصدّر منتجاتها + منتجات السوبر ادمن فقط
+            if ($this->companyId && $this->superAdminId) {
+                $query->whereIn('created_by', [$this->companyId, $this->superAdminId]);
+            }
+
+            // ترتيب: منتجات الشركة أولاً (لو موجودة) ثم منتجات السوبر ادمن
+            if ($this->companyId) {
+                $query->orderByRaw('CASE WHEN created_by = ? THEN 0 ELSE 1 END', [$this->companyId]);
+            }
+
+            $query->orderBy('id', 'desc');
+
+            $products = $query->get();
+        }
+
+        // ⚡ NEW: تطبيق override للشركة (نفس منطق index() في الجدول) — باستعلام واحد مجمّع
+        // حتى تتطابق الأسعار/المخزون في الإكسل مع ما تراه الشركة في الجدول.
         if ($this->companyId && $this->superAdminId) {
-            $query->whereIn('created_by', [$this->companyId, $this->superAdminId]);
+            $productIds = $products->pluck('id')->toArray();
+            $overrides = ProductCompanyOverride::whereIn('product_id', $productIds)
+                ->where('company_id', $this->companyId)
+                ->get()
+                ->keyBy('product_id');
+
+            $superAdminId = $this->superAdminId;
+            $products->each(function ($product) use ($overrides, $superAdminId) {
+                if ((int) $product->created_by === (int) $superAdminId) {
+                    $override = $overrides->get($product->id);
+                    if ($override) {
+                        $product->price          = $override->getEffectivePrice();
+                        $product->sale_price     = $override->sale_price_override;
+                        $product->stock_quantity = $override->getEffectiveStock();
+                        $product->stock_status   = $override->getEffectiveStockStatus();
+                    }
+                }
+            });
         }
 
-        // ترتيب: منتجات الشركة أولاً (لو موجودة) ثم منتجات السوبر ادمن
-        if ($this->companyId) {
-            $query->orderByRaw('CASE WHEN created_by = ? THEN 0 ELSE 1 END', [$this->companyId]);
-        }
-
-        $query->orderBy('id', 'desc');
-
-        return $query->get();
+        return $products;
     }
 
     /**

@@ -31,60 +31,10 @@ class ProductController extends Controller
     public function index(Request $request)
     {
         $currentCompanyId = createdBy();
-        $visibleCompanyIds = getVisibleCompanyIds();
 
-        $query = Product::query()
-            ->with(['category', 'brand', 'tax', 'assignedUser', 'creator', 'media', 'tags', 'healthProduct'])
-            ->whereIn('created_by', $visibleCompanyIds);
-
-        if (!auth()->user()->isSuperAdmin()) {
-            $query->orderByRaw('CASE WHEN created_by = ? THEN 0 ELSE 1 END', [$currentCompanyId]);
-        }
-
-        if ($request->filled('search')) {
-            $query->where(function ($q) use ($request) {
-                $q->where('name', 'like', '%' . $request->search . '%')
-                    ->orWhere('sku', 'like', '%' . $request->search . '%')
-                    ->orWhere('description', 'like', '%' . $request->search . '%');
-            });
-        }
-
-        if ($request->filled('category') && $request->category !== 'all') {
-            $query->where('category_id', $request->category);
-        }
-        if ($request->filled('brand') && $request->brand !== 'all') {
-            $query->where('brand_id', $request->brand);
-        }
-        if ($request->filled('status') && $request->status !== 'all') {
-            $query->where('status', $request->status);
-        }
-        if ($request->filled('stock_status') && $request->stock_status !== 'all') {
-            $query->where('stock_status', $request->stock_status);
-        }
-        if ($request->filled('tag') && $request->tag !== 'all') {
-            $query->whereHas('tags', function ($q) use ($request) {
-                $q->where('tags.id', $request->tag);
-            });
-        }
-
-        if (auth()->user()->isSuperAdmin() && $request->filled('ownership') && $request->ownership !== 'all') {
-            $superAdminId = getSuperAdminCompanyId();
-            if ($request->ownership === 'super_admin') {
-                $query->where('created_by', $superAdminId);
-            } elseif ($request->ownership === 'company') {
-                $query->where('created_by', '!=', $superAdminId);
-            }
-        }
-
-        if (auth()->user()->isSuperAdmin() && $request->filled('company_id') && $request->company_id !== 'all') {
-            $query->where('created_by', $request->company_id);
-        }
-
-        $sortField = $request->input('sort_field', 'id');
-        $sortDirection = $request->input('sort_direction', 'desc');
-        if (in_array($sortField, ['id', 'name', 'price', 'stock_quantity', 'created_at']) && in_array($sortDirection, ['asc', 'desc'])) {
-            $query->orderBy($sortField, $sortDirection);
-        }
+        // ⚡ FIX: الاستعلام المشترك — نفس الفلاتر والترتيب المستخدمين أيضاً في التصدير
+        // (Single Source of Truth: أي تعديل على الفلاتر ينعكس على الجدول وملف الإكسل معاً)
+        $query = $this->buildProductsQuery($request);
 
         $products = $query->paginate($request->get('per_page', 10));
 
@@ -128,6 +78,86 @@ class ProductController extends Controller
                 'company_id', 'ownership', 'sort_field', 'sort_direction', 'per_page', 'page'
             ]),
         ]);
+    }
+
+    /**
+     * ════════════════════════════════════════════════════════════════════
+     * ⚡ الاستعلام المشترك للمنتجات (نفس فلاتر الجدول)
+     *
+     * مصدر واحد للحقيقة (Single Source of Truth):
+     *   - index()     → يعرض الجدول (مع paginate — صفحة واحدة فقط)
+     *   - fileExport() → يصدّر Excel (كل النتائج المطابقة، بدون paginate)
+     *
+     * ⚠️ أي تعديل على الفلاتر هنا ينعكس تلقائياً على الجدول والتصدير معاً،
+     *    فلا يمكن أن تختلف نتائج الجدول عن نتائج ملف الإكسل.
+     *
+     * ملاحظة: per_page / page لا يُطبقان هنا إطلاقاً (الترقيم مسؤولية المُستدعي)،
+     *         لذلك يشمل التصدير كل الصفوف المطابقة وليس الصفحة الحالية فقط.
+     * ════════════════════════════════════════════════════════════════════
+     */
+    private function buildProductsQuery(Request $request, array $with = ['category', 'brand', 'tax', 'assignedUser', 'creator', 'media', 'tags', 'healthProduct']): \Illuminate\Database\Eloquent\Builder
+    {
+        $currentCompanyId = createdBy();
+        $visibleCompanyIds = getVisibleCompanyIds();
+
+        $query = Product::query()
+            ->with($with)
+            ->whereIn('created_by', $visibleCompanyIds);
+
+        // ترتيب أساسي: منتجات المستخدم الحالي أولاً (لغير السوبر أدمن)
+        if (!auth()->user()->isSuperAdmin()) {
+            $query->orderByRaw('CASE WHEN created_by = ? THEN 0 ELSE 1 END', [$currentCompanyId]);
+        }
+
+        // ===== الفلاتر (نفس شروط الجدول) =====
+        if ($request->filled('search')) {
+            $query->where(function ($q) use ($request) {
+                $q->where('name', 'like', '%' . $request->search . '%')
+                    ->orWhere('sku', 'like', '%' . $request->search . '%')
+                    ->orWhere('description', 'like', '%' . $request->search . '%');
+            });
+        }
+
+        if ($request->filled('category') && $request->category !== 'all') {
+            $query->where('category_id', $request->category);
+        }
+        if ($request->filled('brand') && $request->brand !== 'all') {
+            $query->where('brand_id', $request->brand);
+        }
+        if ($request->filled('status') && $request->status !== 'all') {
+            $query->where('status', $request->status);
+        }
+        if ($request->filled('stock_status') && $request->stock_status !== 'all') {
+            $query->where('stock_status', $request->stock_status);
+        }
+        if ($request->filled('tag') && $request->tag !== 'all') {
+            $query->whereHas('tags', function ($q) use ($request) {
+                $q->where('tags.id', $request->tag);
+            });
+        }
+
+        // ownership / company_id: فلتران للسوبر أدمن فقط
+        if (auth()->user()->isSuperAdmin() && $request->filled('ownership') && $request->ownership !== 'all') {
+            $superAdminId = getSuperAdminCompanyId();
+            if ($request->ownership === 'super_admin') {
+                $query->where('created_by', $superAdminId);
+            } elseif ($request->ownership === 'company') {
+                $query->where('created_by', '!=', $superAdminId);
+            }
+        }
+
+        if (auth()->user()->isSuperAdmin() && $request->filled('company_id') && $request->company_id !== 'all') {
+            $query->where('created_by', $request->company_id);
+        }
+
+        // ===== الترتيب (نفس ترتيب الجدول) =====
+        $sortField = $request->input('sort_field', 'id');
+        $sortDirection = $request->input('sort_direction', 'desc');
+        if (in_array($sortField, ['id', 'name', 'price', 'stock_quantity', 'created_at']) && in_array($sortDirection, ['asc', 'desc'])) {
+            $query->orderBy($sortField, $sortDirection);
+        }
+
+        return $query;
     }
 
     // =========================================================================
@@ -628,7 +658,7 @@ class ProductController extends Controller
     // =========== EXPORT / TEMPLATE / PARSE ==================================
     // =========================================================================
 
-    public function fileExport()
+    public function fileExport(Request $request)
     {
         if (!auth()->user()->can('export-products')) {
             return redirect()->back()->with('error', __('Permission denied.'));
@@ -636,8 +666,25 @@ class ProductController extends Controller
         $currentCompanyId = createdBy();
         $superAdminId = getSuperAdminCompanyId();
         $companyIdForExport = auth()->user()->isSuperAdmin() ? null : $currentCompanyId;
+
+        // ⚡ FIX: نفس استعلام الجدول (نفس الفلاتر + نفس الترتيب) لكن بدون paginate،
+        // فيشمل التصدير كل النتائج المطابقة للفلاتر وليس الصفحة الحالية فقط.
+        // لو مفيش فلاتر → نفس نتائج الجدول كاملة كما كانت.
+        $query = $this->buildProductsQuery($request, [
+            'category', 'brand', 'tax', 'assignedUser', 'creator', 'media',
+            'tags', 'healthProduct', 'primaryIndications',
+        ]);
+
+        Log::info('Products Export: Started', [
+            'user_type' => auth()->user()->type,
+            'filters' => $request->all([
+                'search', 'category', 'brand', 'status', 'stock_status', 'tag',
+                'company_id', 'ownership', 'sort_field', 'sort_direction',
+            ]),
+        ]);
+
         $fileName = 'products_export_' . date('Y-m-d_His') . '.xlsx';
-        return Excel::download(new \App\Exports\ProductExport($companyIdForExport, $superAdminId), $fileName);
+        return Excel::download(new \App\Exports\ProductExport($query, $companyIdForExport, $superAdminId), $fileName);
     }
 
     public function downloadTemplate()
